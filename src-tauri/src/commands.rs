@@ -62,7 +62,11 @@ impl AppState {
         // `ffmpeg -encoders` the first time and nothing on later launches —
         // see `ffmpeg::system`. When the app has its own copy, which is the
         // common case, this is filesystem checks and nothing more.
-        let tools = Arc::new(Mutex::new(crate::ffmpeg::resolve(&cache_dir)));
+        // The installer's own copy lives in the resource folder; it is absent
+        // in a dev build, where `resolve` simply skips it.
+        let bundle_dir = paths.resource_dir().ok().map(|dir| dir.join("ffmpeg"));
+        let tools =
+            Arc::new(Mutex::new(crate::ffmpeg::resolve(&cache_dir, bundle_dir.as_deref())));
         // Its own mark: this is the one step here that can spawn a process, and
         // a startup that went slow should say where rather than be guessed at.
         crate::trace::mark("setup: ffmpeg resolved");

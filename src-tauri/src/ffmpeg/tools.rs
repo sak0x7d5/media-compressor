@@ -1,10 +1,17 @@
 //! Finding `ffmpeg` and `ffprobe`.
 //!
-//! Three places are searched, in this order:
+//! Four places are searched, in this order:
 //!
 //! 1. the app's own download in its app-data folder;
 //! 2. `MEDIA_COMPRESSOR_FFMPEG`, pointing at a directory containing both;
-//! 3. PATH — a build the user already has.
+//! 3. the copy shipped inside the installer, in the app's resource folder;
+//! 4. PATH — a build the user already has.
+//!
+//! The shipped copy ranks below the first two on purpose. A private download
+//! is what an install from before FFmpeg was bundled is already using, and an
+//! ordinary launch must not swap someone's encoder; the override exists to beat
+//! whatever the app would otherwise pick. It ranks above PATH because it is
+//! the one build we have tested every encoder against.
 //!
 //! The third one used to be compiled into debug builds only. The reasoning was
 //! that system FFmpeg builds differ in which encoders were compiled in, so
@@ -39,6 +46,8 @@ pub enum ToolsSource {
     Private,
     /// A directory named by `MEDIA_COMPRESSOR_FFMPEG`.
     Override,
+    /// The copy that came inside the installer.
+    Bundled,
     /// A build already on the user's PATH, checked for the encoders we need.
     System,
 }
@@ -93,6 +102,11 @@ impl FfmpegTools {
         Self::in_dir(cache_dir, ToolsSource::Private)
     }
 
+    /// The installer's own copy, wherever the resource folder put it.
+    pub fn in_bundle(dir: &Path) -> Self {
+        Self::in_dir(dir, ToolsSource::Bundled)
+    }
+
     fn both_exist(&self) -> bool {
         self.ffmpeg.is_file() && self.ffprobe.is_file()
     }
@@ -103,6 +117,18 @@ impl FfmpegTools {
     /// a build from PATH costs a process and is handled separately, by
     /// [`super::system::adopt`].
     pub fn locate(cache_dir: &Path) -> Result<Self, ToolsError> {
+        Self::locate_with_bundle(cache_dir, None)
+    }
+
+    /// [`Self::locate`], also considering the copy shipped in the installer.
+    ///
+    /// `bundle_dir` is `None` in a dev build and in tests, where there is no
+    /// resource folder to look in; the search then behaves exactly as it did
+    /// before FFmpeg was bundled.
+    pub fn locate_with_bundle(
+        cache_dir: &Path,
+        bundle_dir: Option<&Path>,
+    ) -> Result<Self, ToolsError> {
         let cached = Self::in_dir(cache_dir, ToolsSource::Private);
         if cached.both_exist() {
             return Ok(cached);
@@ -112,6 +138,13 @@ impl FfmpegTools {
             let overridden = Self::in_dir(Path::new(&dir), ToolsSource::Override);
             if overridden.both_exist() {
                 return Ok(overridden);
+            }
+        }
+
+        if let Some(dir) = bundle_dir {
+            let bundled = Self::in_bundle(dir);
+            if bundled.both_exist() {
+                return Ok(bundled);
             }
         }
 
@@ -256,6 +289,43 @@ mod tests {
         assert_eq!(found.ffmpeg, dir.join(exe("ffmpeg")));
         assert_eq!(found.ffprobe, dir.join(exe("ffprobe")));
         assert_eq!(found.source, ToolsSource::Private);
+    }
+
+    #[test]
+    fn the_shipped_copy_is_found_when_there_is_no_download() {
+        let cache = temp_dir("bundle-cache");
+        let bundle = temp_dir("bundle-shipped");
+        fake_install(&bundle);
+
+        let found = FfmpegTools::locate_with_bundle(&cache, Some(&bundle))
+            .expect("the shipped copy should be found");
+        assert_eq!(found.source, ToolsSource::Bundled);
+        assert_eq!(found.ffmpeg, bundle.join(exe("ffmpeg")));
+    }
+
+    /// An install from before bundling has a private download; switching its
+    /// encoder on an ordinary launch is the surprise this ordering prevents.
+    #[test]
+    fn an_existing_download_outranks_the_shipped_copy() {
+        let cache = temp_dir("rank-cache");
+        let bundle = temp_dir("rank-shipped");
+        fake_install(&cache);
+        fake_install(&bundle);
+
+        let found = FfmpegTools::locate_with_bundle(&cache, Some(&bundle)).unwrap();
+        assert_eq!(found.source, ToolsSource::Private);
+    }
+
+    #[test]
+    fn a_half_shipped_copy_is_not_accepted() {
+        let cache = temp_dir("halfbundle-cache");
+        let bundle = temp_dir("halfbundle-shipped");
+        std::fs::write(bundle.join(exe("ffmpeg")), b"only ffmpeg").unwrap();
+
+        assert!(matches!(
+            FfmpegTools::locate_with_bundle(&cache, Some(&bundle)),
+            Err(ToolsError::NotInstalled)
+        ));
     }
 
     #[test]
