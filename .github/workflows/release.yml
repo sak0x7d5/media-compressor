@@ -61,6 +61,14 @@ jobs:
 
       - run: pnpm install --frozen-lockfile
 
+      # The FFmpeg that ships inside the installer. Early on purpose: a hash
+      # mismatch, or a build missing an encoder the app asks for, should fail
+      # in seconds rather than after the 20-minute build. The script checks
+      # the archive against the pinned SHA-256 and, on this Windows runner,
+      # runs the unpacked ffmpeg.exe to confirm libx264, libx265 and libsvtav1.
+      - name: Fetch the FFmpeg that ships in the installer
+        run: node scripts/fetch-ffmpeg.mjs
+
       # A release that fails its own tests is worse than a late release.
       - run: pnpm check
       - run: cargo test --manifest-path src-tauri/Cargo.toml

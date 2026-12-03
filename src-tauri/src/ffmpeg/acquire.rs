@@ -2,12 +2,17 @@
 //!
 //! ## On integrity checking
 //!
-//! The plan called for verifying a published SHA-256. That is not achievable
-//! against the upstream distribution as it actually exists: the download URL is
-//! a rolling "latest" build that is replaced in place, and no per-build hash is
-//! published alongside it. Pinning a hash would mean pinning a URL that stops
-//! working, and a hash we computed ourselves proves only that the file did not
-//! change since *we* looked — not that it is what the vendor shipped.
+//! This is now the *fallback*: the installer ships a pinned, hash-checked
+//! FFmpeg (see `scripts/fetch-ffmpeg.mjs`), so a first run normally never gets
+//! here. What follows is why this path is held to a weaker standard.
+//!
+//! The URL this downloads is a rolling "latest" build replaced in place.
+//! (gyan.dev does publish a `.sha256` beside it, but it is served from the same
+//! host as the archive, so checking against it at run time would catch a
+//! corrupt transfer and nothing else, while pinning a hash at compile time
+//! would pin a URL whose contents stop matching.) A hash we computed ourselves
+//! proves only that the file did not change since *we* looked — not that it is
+//! what the vendor shipped.
 //!
 //! So what is actually enforced here:
 //!

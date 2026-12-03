@@ -23,9 +23,15 @@ pub use tools::{FfmpegTools, ToolsError, ToolsSource};
 /// the one we verified and the one an existing install is already using —
 /// switching someone to a different encoder behind their back on an ordinary
 /// launch would be a surprise. Only when there is no copy of ours does a build
-/// already on the machine get considered, and then only on its merits.
-pub fn resolve(cache_dir: &std::path::Path) -> Option<FfmpegTools> {
-    FfmpegTools::locate(cache_dir).ok().or_else(|| system::adopt(cache_dir))
+/// already on the machine get considered, and then only on its merits. The
+/// copy shipped in the installer sits between the two: see [`tools`].
+pub fn resolve(
+    cache_dir: &std::path::Path,
+    bundle_dir: Option<&std::path::Path>,
+) -> Option<FfmpegTools> {
+    FfmpegTools::locate_with_bundle(cache_dir, bundle_dir)
+        .ok()
+        .or_else(|| system::adopt(cache_dir))
 }
 
 /// Stop Windows opening a console window for a child process.

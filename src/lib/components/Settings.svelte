@@ -97,6 +97,8 @@
 				return 'Yours, already installed';
 			case 'override':
 				return 'Set by MEDIA_COMPRESSOR_FFMPEG';
+			case 'bundled':
+				return 'Included with this app';
 			case 'private':
 				return "This app's own copy";
 			default:

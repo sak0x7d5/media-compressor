@@ -18,6 +18,12 @@ app ignores that entry until the heading becomes a version, which is what
 ## [Unreleased]
 
 ### Added
+- **FFmpeg comes with the app.** A fresh install no longer opens on a screen
+  asking you to download FFmpeg: the installer carries it, so the first file you
+  drop just works, and nothing is fetched and run behind your back. The
+  installer is larger as a result. It is a GPL v3 build of FFmpeg, and its
+  licence and source details are installed alongside it. If you already had the
+  app's own downloaded copy, that one keeps being used.
 - **Updates without reinstalling.** The app checks for a new release a few
   seconds after launch, shows what changed, and installs it in place when you
   say so. Downloads are signed with a key that never leaves the maintainer's

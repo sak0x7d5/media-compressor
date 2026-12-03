@@ -26,7 +26,7 @@ export interface PresetFile {
 }
 
 /** Where the binaries in use came from. */
-export type FfmpegSource = 'private' | 'override' | 'system';
+export type FfmpegSource = 'private' | 'override' | 'bundled' | 'system';
 
 export interface FfmpegStatus {
 	installed: boolean;

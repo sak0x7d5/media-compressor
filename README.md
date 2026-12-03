@@ -62,8 +62,8 @@ drag it into Discord, and hope you grabbed the right one of the four you made.
 - **You are on a phone, a Chromebook, or a locked-down work machine.** A website
   runs anywhere. This needs Windows and an install, and that is a real advantage
   for the website, not a small one.
-- **You compress one file a year.** An install — plus an 80 MB FFmpeg download,
-  if you don't already have one — to save a single upload is a bad trade.
+- **You compress one file a year.** An install — and the installer carries a
+  full FFmpeg, so it is not small — to save a single upload is a bad trade.
 - **You want the controls, not the answer.** Handbrake exposes every knob this
   decides for you. If you already know which ones you want, use it.
 
@@ -253,19 +253,43 @@ administrator's hive, and it would clean nothing.
 
 ## FFmpeg
 
-FFmpeg does all the actual encoding, and it isn't bundled. Three places are
-searched, in this order:
+FFmpeg does all the actual encoding, and the installer carries it, so a first
+launch has nothing to download and nothing to explain. Four places are searched,
+in this order:
 
-1. **The app's own copy**, in its app-data folder. Whatever an existing install
-   is already using stays in use — an ordinary launch never switches encoders
+1. **The app's own downloaded copy**, in its app-data folder. Installs from
+   before FFmpeg was bundled have one, and whatever an existing install is
+   already using stays in use — an ordinary launch never switches encoders
    behind your back.
 2. **`MEDIA_COMPRESSOR_FFMPEG`**, a directory containing `ffmpeg` and `ffprobe`.
    Exempt from the check below: its whole purpose is pointing the app at an
    unusual build deliberately.
-3. **Your PATH** — an FFmpeg you already have.
+3. **The copy shipped in the installer**, in the app's resource folder. It
+   outranks PATH because it is the one build every encoder was checked against.
+4. **Your PATH** — an FFmpeg you already have.
 
-Only if none of those turn anything up does it download one (~80 MB), into its
-own folder, verifying the binaries execute before accepting the install.
+Only if none of those turn anything up does it fall back to downloading one,
+into its own folder, verifying the binaries execute before accepting the
+install. That path is now an emergency exit, not the normal first run.
+
+### What ships, and how it is chosen
+
+`scripts/ffmpeg-pin.json` pins one gyan.dev build by version and SHA-256, and
+`scripts/fetch-ffmpeg.mjs` fetches it when the installer is built. Two choices
+in that pin are not obvious:
+
+- **The *full* build, not *essentials*.** Essentials has no `libsvtav1`, and
+  choosing AV1 asks for it. Full carries `libx264`, `libx265` and `libsvtav1`.
+- **The *shared* build, not static.** A static full build is ~230 MB per
+  executable, and `ffmpeg` and `ffprobe` each carry the same code. The shared
+  build keeps it in one set of DLLs next to two sub-megabyte executables.
+
+The build fails if the archive does not hash to the pinned value, or — on the
+Windows build machine — if the unpacked `ffmpeg.exe` does not run and list all
+three encoders. `ffplay` is dropped; this app never launches it.
+
+To move to a newer FFmpeg, `node scripts/fetch-ffmpeg.mjs --print-latest` prints
+the current gyan.dev version with the hash it publishes beside the archive.
 
 ### On trusting the FFmpeg you already have
 
@@ -287,15 +311,21 @@ switch to your own and delete the private copy.
 
 ### On integrity
 
-The upstream download URL is a rolling "latest" build with no published
-per-build hash, so a pinned checksum isn't achievable against it. What *is*
-enforced is HTTPS, and that the extracted binaries actually run — which is what
-catches a truncated or corrupted download. The archive hash and resolved version
-are recorded in `install.json` next to the binaries so a later launch can detect
-the install changing underneath it.
+The FFmpeg in the installer is pinned to a specific build and checked against
+the SHA-256 gyan.dev publishes beside it, at build time. That proves the file is
+the one gyan.dev published and not corrupted or swapped in transit; it does not
+prove gyan.dev itself is trustworthy, and it is no substitute for signing the
+installer, which is what Windows SmartScreen actually judges.
 
-The archive also carries `ffplay`, which this app never launches; it is deleted
-after unpacking rather than left as another 90 MB of someone's disk.
+The *fallback* download used when no FFmpeg can be found still fetches a rolling
+"latest" essentials build and is held only to HTTPS and to its binaries actually
+running. Its archive hash and resolved version are recorded in `install.json`
+next to the binaries so a later launch can detect the install changing
+underneath it. (gyan.dev does publish a `.sha256` for that file too; this path
+does not use it yet.)
+
+The fallback archive also carries `ffplay`, which this app never launches; it is
+deleted after unpacking rather than left as another 90 MB of someone's disk.
 
 ---
 
@@ -411,7 +441,9 @@ several minutes because Rust compiles every dependency from scratch; after that
 it is seconds, and edits to the UI reload without a restart. Ctrl+C stops it.
 
 FFmpeg is not a prerequisite for running it — a debug build uses whatever is on
-PATH, and downloads its own if there is nothing there.
+PATH, and downloads its own if there is nothing there. To build the installer
+with FFmpeg inside it, run `pnpm ffmpeg:fetch` first (it needs 7-Zip on PATH);
+without it the build still succeeds and simply bundles nothing.
 
 ### On a machine that has never built this
 
@@ -511,3 +543,16 @@ FFmpeg builds that include x264 and x265 are GPL. This app calls a separate
 `ffmpeg` executable rather than linking the libraries, which keeps the two at
 arm's length. Statically linking libav into this binary would put the whole app
 under the GPL — worth knowing before changing how FFmpeg is invoked.
+
+**The installer redistributes FFmpeg, so the GPL applies to that part.** The
+bundled build is gyan.dev's *full-shared* build of FFmpeg, licensed
+**GPL v3**, as the build's own `README.txt` states. Installed next to the app,
+in the `ffmpeg` folder of its resources, are the full licence text (`LICENSE`)
+and that `README.txt`, which records the build's configuration and the exact
+source commit it was built from. The corresponding source for the pinned
+version is FFmpeg's at the commit named there — see
+<https://github.com/FFmpeg/FFmpeg> — and the build comes from
+<https://www.gyan.dev/ffmpeg/builds/>. This app's own code is a separate work
+that runs FFmpeg as a child process and is not combined with it. That is a
+reading of the licence, not legal advice; anyone redistributing a modified
+installer should read the GPL for themselves.

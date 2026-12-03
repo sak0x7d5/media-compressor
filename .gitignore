@@ -22,6 +22,12 @@ ffmpeg2pass-*.log*
 # a fixture in the repo can drift from what the tests assume.
 /tests/assets/
 
+# The FFmpeg that goes into the installer is fetched at build time by
+# scripts/fetch-ffmpeg.mjs from a pinned, hash-checked archive; only the
+# placeholder is tracked (Tauri rejects a resource glob that matches nothing).
+/src-tauri/resources/ffmpeg/*
+!/src-tauri/resources/ffmpeg/.gitkeep
+
 # Personal tool approvals, full of machine-specific absolute paths.
 .claude/settings.local.json
 

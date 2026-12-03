@@ -63,7 +63,8 @@ ffmpeg/probe  strategy/   ffmpeg/sample   ffmpeg/encode   strategy/plan
   process. **Its tests are the specification** — change behaviour here and the
   test that fails is telling you which trade-off you just reversed.
 - **`src-tauri/src/ffmpeg/`** — everything impure. `tools.rs` locates the
-  binaries (app download → env override → PATH) and verifies them by
+  binaries (app download → env override → the copy shipped in the installer →
+  PATH) and verifies them by
   *executing* them; `system.rs` decides whether a PATH build carries every
   encoder we need and caches the answer; `acquire.rs` downloads and installs; `probe.rs` reads
   source metadata; `sample.rs` encodes three short slices to predict a CRF
@@ -116,6 +117,13 @@ right-click verb under `HKCU\Software\Classes` per extension (never `*`);
 Before "simplifying" any of these, read the comment above it:
 
 - `strategy/` stays free of I/O, FFmpeg and async.
+- FFmpeg ships inside the installer (`scripts/ffmpeg-pin.json`, fetched by
+  `scripts/fetch-ffmpeg.mjs`; run `pnpm ffmpeg:fetch` to try it locally, needs
+  7-Zip). The pin is gyan.dev's **full-shared** build: *full* because only it has
+  `libsvtav1`, *shared* because static duplicates ~230 MB per executable. Never
+  hand-edit the hash — take it from `--print-latest`. The first-run download in
+  `acquire.rs` is only a fallback. The shipped build is GPL v3; its `LICENSE`
+  and `README.txt` must keep travelling with it.
 - FFmpeg is invoked as a separate executable. Linking libav would put the whole
   app under the GPL.
 - A PATH FFmpeg is adopted only after it proves it has every encoder we use —
