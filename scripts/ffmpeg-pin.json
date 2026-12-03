@@ -1,0 +1,8 @@
+{
+  "_why": "The FFmpeg that ships inside the installer. 'full-shared' rather than 'essentials' because only the full build carries libsvtav1, which the app asks for when you pick AV1; 'shared' rather than static because ffmpeg.exe and ffprobe.exe then share one set of DLLs instead of each carrying 110-230 MB of the same code. Bump with `node scripts/fetch-ffmpeg.mjs --print-latest`, never by hand-editing the hash: it must be the .sha256 gyan.dev publishes next to the archive.",
+  "version": "9.1",
+  "archive": "ffmpeg-9.1-full_build-shared.7z",
+  "root": "ffmpeg-9.1-full_build-shared",
+  "url": "https://www.gyan.dev/ffmpeg/builds/packages/ffmpeg-9.1-full_build-shared.7z",
+  "sha256": "6bc6f09cd4379ed914489728044c1e0115861a9d47f7a1c07d71b8bec02708d7"
+}

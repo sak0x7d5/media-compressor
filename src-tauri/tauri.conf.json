@@ -40,9 +40,10 @@
     "targets": [
       "nsis"
     ],
-    "resources": [
-      "resources/presets.json"
-    ],
+    "resources": {
+      "resources/presets.json": "resources/presets.json",
+      "resources/ffmpeg/*": "ffmpeg/"
+    },
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
