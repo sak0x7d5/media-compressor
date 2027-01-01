@@ -1,8 +1,9 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Media Compressor",
+  "productName": "Shrinkify",
+  "mainBinaryName": "shrinkify",
   "version": "0.3.0",
-  "identifier": "io.github.sak0x7d5.mediacompressor",
+  "identifier": "io.github.sak0x7d5.shrinkify",
   "build": {
     "beforeDevCommand": "pnpm dev",
     "devUrl": "http://localhost:1420",
@@ -13,7 +14,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "Media Compressor",
+        "title": "Shrinkify",
         "visible": false,
         "width": 780,
         "height": 520,

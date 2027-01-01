@@ -47,8 +47,8 @@
 <div class="first-run">
 	<h1>One thing first</h1>
 	<p>
-		This app compresses with FFmpeg, which isn't bundled in the installer. It's a one-time
-		download of about 80&nbsp;MB, kept in this app's own folder — nothing else on your system is
+		This app compresses with FFmpeg, and the copy it came with is missing. Replacing it is a
+		one-time download of about 80&nbsp;MB, kept in this app's own folder — nothing else on your system is
 		touched.
 	</p>
 
@@ -94,7 +94,7 @@
 			<label class="opt">
 				<input type="checkbox" bind:checked={addToExplorerMenu} />
 				<span>
-					Add <strong>Compress for Discord</strong> to the right-click menu for videos and
+					Add <strong>Shrink</strong> to the right-click menu for videos and
 					images. On Windows&nbsp;11 it appears under “Show more options”.
 				</span>
 			</label>

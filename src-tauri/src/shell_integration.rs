@@ -41,7 +41,7 @@ const UNINSTALL_HOOK: &str = include_str!("../nsis/hooks.nsh");
 ///
 /// Deliberately excludes `.ts`: it is the MPEG transport stream extension, but
 /// it is also TypeScript, and an extension association cannot tell the two
-/// apart. Registering it would put "Compress for Discord" on every source file
+/// apart. Registering it would put "Shrink" on every source file
 /// on a developer machine, so transport streams have to be added by hand.
 const EXTENSIONS: &[&str] = &[
     ".mp4", ".mov", ".mkv", ".webm", ".avi", ".m4v", ".wmv", ".flv", ".mpg", ".mpeg",
@@ -54,8 +54,8 @@ const EXTENSIONS: &[&str] = &[
 /// enabled the menu under the old build still has the key, pointing at this
 /// executable. Nothing else would ever delete it: [`register`] only writes the
 /// current list, and a cleanup that iterates the current list walks straight
-/// past it. So [`unregister`] and the uninstaller take both lists, and only
-/// [`register`] and [`registered_count`] take the first.
+/// past it. So [`register`] clears these as it writes, and [`unregister`] and
+/// the uninstaller take both lists.
 const RETIRED_EXTENSIONS: &[&str] = &[".ts"];
 
 #[derive(Debug, Error)]
@@ -93,7 +93,7 @@ mod imp {
     fn command_line(exe: &str, target_bytes: Option<u64>) -> String {
         match target_bytes {
             Some(bytes) => format!("\"{exe}\" --target {bytes} \"%1\""),
-            None => format!("\"{exe}\" \"%1\""),
+            None => format!("\"{exe}\" --choose \"%1\""),
         }
     }
 
@@ -126,8 +126,9 @@ mod imp {
                     .map_err(|e| ShellError::Registry(e.to_string()))?;
                 write_items(hkcu, &format!("{path}\\shell"), &item.children, exe)?;
             } else {
-                // Lets Explorer pass several selected files as one invocation
-                // rather than launching us once per file.
+                // Keeps the entry available however many files are selected.
+                // Explorer still starts us once per file for a plain command
+                // like this one; `merge_launch` puts the batch back together.
                 key.set_value("MultiSelectModel", &"Player")
                     .map_err(|e| ShellError::Registry(e.to_string()))?;
 
@@ -153,6 +154,12 @@ mod imp {
         // would likewise leave orphaned entries behind.
         let _ = hkcu.delete_subkey_all(menu_path());
         write_items(&hkcu, &format!("{}\\shell", menu_path()), items, &exe)?;
+
+        // An upgrade only ever re-registers, so this is where the entries an
+        // older build left on extensions we have since given up go away.
+        for extension in RETIRED_EXTENSIONS {
+            let _ = hkcu.delete_subkey_all(base_path(extension));
+        }
 
         for extension in EXTENSIONS {
             let path = base_path(extension);

@@ -4,7 +4,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## The app in one paragraph
 
-A Tauri 2 desktop app (Windows-first): SvelteKit 5 static SPA in `src/`, Rust
+Shrinkify (called Media Compressor up to 0.1.0) is a Tauri 2 desktop app
+(Windows-first): SvelteKit 5 static SPA in `src/`, Rust
 backend in `src-tauri/` that drives FFmpeg as a **child process**. Give it a
 file and a size cap; it produces the best-looking file under that cap on the
 first try. Everything interesting is the decision-making, not the encoding.
@@ -78,6 +79,11 @@ ffmpeg/probe  strategy/   ffmpeg/sample   ffmpeg/encode   strategy/plan
   lock, so "is this id waiting or already running?" is a read, not a race.
   Stop *pauses*: the running encode is aborted and re-queued at the head;
   Cancel discards. Either way every job ends in a reported terminal state.
+- **`background.rs`** — jobs sent from the Explorer menu, which run with no
+  window: collects their results into one notification and exits the app once
+  nobody is looking and nothing is left. `lib.rs` decides which launches qualify
+  (`Launch::is_background`), and launches wait in the `Inbox` until the
+  frontend pulls them with `take_launches`.
 - **`changelog.rs` / `updates.rs`** — `CHANGELOG.md` is `include_str!`'d and
   parsed (a test pins its newest entry to the build version, so unshipped
   work goes under `[Unreleased]`); the updater drives `tauri-plugin-updater`
@@ -111,6 +117,16 @@ builds a window. `ffmpeg::hide_console` sets `CREATE_NO_WINDOW` on every child
 so a queue of files doesn't strobe. `shell_integration.rs` writes the
 right-click verb under `HKCU\Software\Classes` per extension (never `*`);
 `register`/`unregister` are exact inverses.
+
+### The old name
+
+The repository, the crate, the `MEDIA_COMPRESSOR_*` variables and the Explorer
+registry keys still say Media Compressor on purpose: none of them is shown to a
+user, and the registry keys have to match what older versions wrote or those
+entries are orphaned. Changing `productName` or the identifier makes Windows
+see a different app, so any future rename needs the same two things this one
+had: `NSIS_HOOK_PREINSTALL` in `nsis/hooks.nsh` removes the old copy, and
+`PREVIOUS_IDENTIFIERS` in `commands.rs` finds the old settings.
 
 ## Constraints that are decisions, not accidents
 

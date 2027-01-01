@@ -22,7 +22,7 @@ fn tools() -> Option<FfmpegTools> {
     // machine actually offers — including one on PATH, which is how they find
     // anything on a dev box that has never run the installer.
     let cache = std::env::temp_dir().join("media-compressor-e2e-cache");
-    let found = media_compressor_lib::ffmpeg::resolve(&cache)?;
+    let found = media_compressor_lib::ffmpeg::resolve(&cache, None)?;
     found.verify().ok()?;
     Some(found)
 }

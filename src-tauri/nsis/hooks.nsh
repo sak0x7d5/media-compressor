@@ -1,4 +1,74 @@
-; Installer hooks for Media Compressor.
+; Installer hooks for Shrinkify.
+;
+; Two jobs: replacing a copy installed under the app's old name, and removing
+; the Explorer menu on uninstall.
+
+; The app was called Media Compressor up to 0.1.0. Tauri keys the install
+; folder, the uninstall entry and the shortcuts by product name, so to Windows
+; the renamed app is a different one: without this, an update would leave two
+; apps installed, and the Start menu would go on opening the old one.
+!define OLD_PRODUCTNAME "Media Compressor"
+!define OLD_UNINSTKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\${OLD_PRODUCTNAME}"
+
+Var ReplacedOldName
+Var OldDesktopShortcut
+
+!macro NSIS_HOOK_PREINSTALL
+  StrCpy $ReplacedOldName 0
+  StrCpy $OldDesktopShortcut 0
+
+  ; Written by Tauri's template with literal quotes around the path.
+  ReadRegStr $R7 HKCU "${OLD_UNINSTKEY}" "InstallLocation"
+  StrCpy $R8 $R7 1
+  ${If} $R8 == '"'
+    StrCpy $R7 $R7 "" 1
+    StrCpy $R7 $R7 -1
+  ${EndIf}
+
+  ${If} $R7 != ""
+  ${AndIf} ${FileExists} "$R7\uninstall.exe"
+    ${If} ${FileExists} "$DESKTOP\${OLD_PRODUCTNAME}.lnk"
+      StrCpy $OldDesktopShortcut 1
+    ${EndIf}
+
+    ; /S also closes the old app if it is running, and leaves its settings
+    ; folder alone, which `adopt_previous_config` then copies from. `_?=` makes
+    ; the uninstaller run in place so ExecWait really waits; the price is that
+    ; it cannot delete itself, hence the two lines after it.
+    DetailPrint "Replacing ${OLD_PRODUCTNAME}"
+    ClearErrors
+    ExecWait '"$R7\uninstall.exe" /S _?=$R7' $R8
+    ${IfNot} ${Errors}
+    ${AndIf} $R8 = 0
+      Delete "$R7\uninstall.exe"
+      RMDir "$R7"
+      StrCpy $ReplacedOldName 1
+    ${EndIf}
+    ; A failure is not fatal: two apps side by side beats no update at all.
+    ClearErrors
+  ${EndIf}
+
+  ; The old copy may have been in the folder chosen for this one.
+  SetOutPath $INSTDIR
+!macroend
+
+!macro NSIS_HOOK_POSTINSTALL
+  ; An in-app update skips creating shortcuts, on the grounds that the previous
+  ; version's are still there. Here they have just gone with the old name, and
+  ; without one in the Start menu the app cannot be found, nor can Windows
+  ; attribute its notifications.
+  ${If} $ReplacedOldName = 1
+  ${AndIf} $UpdateMode = 1
+    StrCpy $UpdateMode 0
+    Call CreateOrUpdateStartMenuShortcut
+    ${If} $OldDesktopShortcut = 1
+      Call CreateOrUpdateDesktopShortcut
+    ${EndIf}
+    StrCpy $UpdateMode 1
+  ${EndIf}
+!macroend
+
+; --- The Explorer menu ---
 ;
 ; The app can add a "Shrink" cascade to Explorer's right-click menu, which lives
 ; entirely under HKEY_CURRENT_USER\Software\Classes. Uninstalling has to take it

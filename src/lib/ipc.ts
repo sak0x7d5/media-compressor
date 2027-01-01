@@ -44,21 +44,23 @@ export interface SystemBuild {
 
 /**
  * What a launch was asked to do. `target_bytes` is set when the user picked a
- * size straight from the Explorer submenu instead of opening the app cold.
+ * size straight from the Explorer submenu, which is also what makes it run
+ * without a window. `choose` is "Choose a size…": hold the files and ask.
  */
 export interface Launch {
 	files: string[];
 	target_bytes: number | null;
+	choose: boolean;
 }
 
 /** Everything the first frame needs, fetched in one round trip. */
 export interface Startup {
 	ffmpeg: FfmpegStatus;
 	presets: PresetFile;
-	/** What this launch was handed on the command line. */
-	launch: Launch;
 	/** Whether the Explorer right-click entry can be offered on this platform. */
 	shell_supported: boolean;
+	/** Whether to offer that entry now: it is off and was never offered. */
+	offer_shell_menu: boolean;
 }
 
 export interface MediaInfo {
@@ -138,7 +140,7 @@ export interface ImageOutcome {
 export type MediaOutcome = VideoOutcome | ImageOutcome;
 
 /** What became of the source file, once the job finished. */
-export type Original = 'kept' | 'replaced' | 'kept-not-smaller';
+export type Original = 'kept' | 'replaced' | 'kept-not-smaller' | 'kept-over-limit';
 
 export type JobEvent =
 	| { event: 'queued'; id: string; input: string; output: string }
@@ -195,15 +197,6 @@ export interface ShellMenuStatus {
 	enabled: boolean;
 }
 
-/**
- * What a launch was asked to do. `target_bytes` is set when the user picked a
- * size straight from the Explorer submenu instead of opening the app cold.
- */
-export interface Launch {
-	files: string[];
-	target_bytes: number | null;
-}
-
 export interface QueuedFile {
 	id: string;
 	input: string;
@@ -249,6 +242,11 @@ export const startup = () => invoke<Startup>('startup');
  */
 export const uiReady = () => invoke<void>('ui_ready');
 
+/** Collect the files launches have left waiting. Empties the list. */
+export const takeLaunches = () => invoke<Launch[]>('take_launches');
+/** Show the window, for background work that turned out to need one. */
+export const showWindow = () => invoke<void>('show_window');
+
 /** A group of changelog items — "Added", "Fixed". */
 export interface ChangeSection {
 	heading: string;
@@ -293,8 +291,9 @@ export const useSystemFfmpeg = () => invoke<FfmpegStatus>('use_system_ffmpeg');
 /** Costs a process the first time it is asked, so only Settings asks. */
 export const systemFfmpeg = () => invoke<SystemBuild | null>('system_ffmpeg');
 export const probeFile = (path: string) => invoke<MediaInfo>('probe_file', { path });
-export const addFiles = (paths: string[], settings: EncodeSettings) =>
-	invoke<QueuedFile[]>('add_files', { paths, settings });
+/** `background` jobs are reported by a Windows notification when they end. */
+export const addFiles = (paths: string[], settings: EncodeSettings, background = false) =>
+	invoke<QueuedFile[]>('add_files', { paths, settings, background });
 export const cancelJob = (id: string) => invoke<void>('cancel_job', { id });
 /** Throw the queue away. */
 export const cancelAll = () => invoke<QueueStatus>('cancel_all');
@@ -325,8 +324,11 @@ export const shellMenuStatus = () => invoke<ShellMenuStatus>('shell_menu_status'
 export const setShellMenu = (enabled: boolean) =>
 	invoke<ShellMenuStatus>('set_shell_menu', { enabled });
 
-export const onOpenFiles = (handler: (launch: Launch) => void): Promise<UnlistenFn> =>
-	listen<Launch>(EVENT_OPEN_FILES, (message) => handler(message.payload));
+export const dismissShellOffer = () => invoke<void>('dismiss_shell_offer');
+
+/** Only says that something is waiting; `takeLaunches` is what collects it. */
+export const onOpenFiles = (handler: () => void): Promise<UnlistenFn> =>
+	listen<null>(EVENT_OPEN_FILES, () => handler());
 
 export const onJobEvent = (handler: (event: JobEvent) => void): Promise<UnlistenFn> =>
 	listen<JobEvent>(EVENT_JOB, (message) => handler(message.payload));

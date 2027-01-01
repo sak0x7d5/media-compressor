@@ -2,7 +2,7 @@
 
 Compress. Upload. Fail. Lower the bitrate. Repeat.
 
-**Or — drop it here once.** Media Compressor takes a video or an image and a
+**Or — drop it here once.** Shrinkify takes a video or an image and a
 target size, and hands back the best-looking file that fits under it. First try.
 
 Built because Discord caps attachments and keeps moving the cap: 25 MB → 8 → 25
@@ -52,8 +52,8 @@ drag it into Discord, and hope you grabbed the right one of the four you made.
 
 - **Copy** puts the result on the clipboard *as a file*. Ctrl+V in the Discord
   message box attaches it — no folder, no dragging.
-- **Right-click → Compress for Discord** in Explorer, and it never has to be
-  opened in anything at all.
+- **Right-click → Shrink → a size** in Explorer, and it never has to be opened
+  in anything at all. A notification says when the file is ready.
 - **Drop in twelve clips and walk away.** They encode one after another, because
   two at once finish no sooner — they only make both progress bars lie.
 
@@ -178,6 +178,9 @@ on. What it does not do:
 - It never trades a file for a worse one. A result that comes out no smaller
   than its source is discarded and the original left alone — that outcome would
   be larger *and* re-encoded.
+- It never trades a file for one that still doesn't fit. A result that missed
+  the limit is discarded too, because taking the original's place would leave
+  nothing to encode again from at a looser target.
 - It never deletes outright. Replaced originals go to the recycle bin, because
   the file standing in for them is lossy and may be the only copy there was. A
   bin that refuses the file stops the swap rather than falling back to erasing
@@ -190,8 +193,8 @@ replaced file, because there is no longer a "before" to read.
 
 ## Explorer right-click
 
-Offered as a ticked checkbox on the first-run screen, and toggleable afterwards
-under Settings → Explorer right-click. It puts a **Shrink** cascade on videos
+Offered once, the first time the app opens, and toggleable afterwards under
+Settings → Explorer right-click. It puts a **Shrink** cascade on videos
 and images:
 
 ```
@@ -209,17 +212,30 @@ same verb is a coin flip for the reader.
 The submenu is generated from the preset list rather than hardcoded, so editing
 a size in Settings or picking one up from a remote refresh rewrites the menu to
 match. The default preset is promoted to the top level so the common case is two
-clicks; the last entry opens the app without choosing a size. Each entry passes
-`--target <bytes>`, and a value that fails to parse or is implausible as an
+clicks. Each size passes `--target <bytes>`, and a value that fails to parse or is implausible as an
 upload limit is ignored rather than fatal — you still get your files, just at the
 default size.
+
+**Picking a size runs without a window.** The menu already said which files and
+how small, so there is nothing left to ask: the app starts hidden, compresses,
+sends a Windows notification with the result, and exits. If its window is
+already open the files join the queue there, and it stays where it is rather
+than jumping in front of what you are doing. Closing that window while such
+files are outstanding hides it until they are done. The window appears only when
+something needs one, such as FFmpeg being missing. *Choose a size…* passes
+`--choose`, opens the window, and holds the files until you have picked.
+
+Explorer starts the app once per selected file, so a batch arrives in pieces.
+Files wait in the backend until the UI collects them, which is what stops the
+later ones being lost while the first is still starting, and results are
+reported once the work has been quiet for a moment, so a dozen files make one
+notification rather than twelve.
 
 Registration writes under `HKEY_CURRENT_USER\Software\Classes`, so it needs no
 administrator rights and touches no other account on the machine. It attaches
 per extension rather than to `*`, which keeps the entry off every text file and
 spreadsheet, and it hangs off `SystemFileAssociations` rather than a ProgID so
-it survives the user changing their default video player. Selecting a dozen
-clips invokes the app once with all twelve rather than opening twelve copies.
+it survives the user changing their default video player.
 
 All twenty extensions point at **one** shared definition of the submenu through
 `ExtendedSubCommandsKey`, so adding a preset rewrites a single key rather than
@@ -479,8 +495,7 @@ Either script skips anything already present, so re-running it is harmless.
 `-NoStart` (Windows) or `--no-start` (Unix) sets the machine up without
 launching anything.
 
-Two things they handle that are easy to hit by hand. The repository is private,
-so the clone asks you to sign in to GitHub. And a pnpm older than 10.33 rejects
+One thing they handle that is easy to hit by hand: a pnpm older than 10.33 rejects
 this project's `pnpm-workspace.yaml` — it holds settings rather than a workspace,
 so it has no `packages` field — which the scripts fix by upgrading, and, if an
 older copy still wins PATH, by calling the newer one directly and telling you
