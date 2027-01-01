@@ -78,6 +78,11 @@ ffmpeg/probe  strategy/   ffmpeg/sample   ffmpeg/encode   strategy/plan
   lock, so "is this id waiting or already running?" is a read, not a race.
   Stop *pauses*: the running encode is aborted and re-queued at the head;
   Cancel discards. Either way every job ends in a reported terminal state.
+- **`background.rs`** — jobs sent from the Explorer menu, which run with no
+  window: collects their results into one notification and exits the app once
+  nobody is looking and nothing is left. `lib.rs` decides which launches qualify
+  (`Launch::is_background`), and launches wait in the `Inbox` until the
+  frontend pulls them with `take_launches`.
 - **`changelog.rs` / `updates.rs`** — `CHANGELOG.md` is `include_str!`'d and
   parsed (a test pins its newest entry to the build version, so unshipped
   work goes under `[Unreleased]`); the updater drives `tauri-plugin-updater`

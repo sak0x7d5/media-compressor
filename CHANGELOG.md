@@ -15,7 +15,7 @@ a test enforces it. Changes that have not shipped go under `[Unreleased]`; the
 app ignores that entry until the heading becomes a version, which is what
 `pnpm version:set` expects to find.
 
-## [Unreleased]
+## [0.3.0] — 2027-01-01
 
 ### Added
 - **FFmpeg comes with the app.** A fresh install no longer opens on a screen
@@ -45,9 +45,11 @@ app ignores that entry until the heading becomes a version, which is what
   goes to the recycle bin rather than being deleted, and a result that is not
   smaller than its source leaves the source alone.
 - **A "Shrink" cascade in Explorer's right-click menu**, opening onto the
-  preset sizes, so a file can be compressed to a given size in two clicks
-  without opening the app first. The menu follows your presets, and
-  uninstalling removes it.
+  preset sizes. Pick one and the file is compressed in the background, with a
+  Windows notification when it's ready; no window opens. Select several files
+  and you get one notification for the lot. "Choose a size…" opens the app and
+  waits for you to pick. The app offers to add the menu the first time you open
+  it, the menu follows your presets, and uninstalling removes it.
 - **Uses the FFmpeg you already have.** A build on PATH is adopted when it has
   every encoder the app needs, instead of downloading an 80 MB copy of what is
   already installed. Settings shows which is in use and lets you switch.
@@ -64,6 +66,13 @@ app ignores that entry until the heading becomes a version, which is what
   be dragged in or opened from the browse dialog.
 
 ### Fixed
+- When replacing originals, a result that is still over the limit no longer
+  takes the original's place.
+- A damaged image is reported as one that could not be read, by name, instead
+  of as a failure to encode it.
+- Your presets carry over from version 0.1.0.
+- Selecting several files in Explorer no longer loses some of them while the
+  app is starting.
 - Cancelling a job never leaves a half-written file behind.
 - Two jobs from the same source no longer write over each other's results.
 - Comparing before and after works when the encode came out shorter than its

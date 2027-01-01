@@ -1,5 +1,6 @@
 //! The surface the frontend can call, and the events it receives back.
 
+use crate::background::{self, Tracker};
 use crate::changelog::{self, Release};
 use crate::clipboard;
 use crate::ffmpeg::acquire::{self, AcquireProgress};
@@ -18,9 +19,10 @@ use crate::shell_integration;
 use crate::strategy::plan::Options;
 use crate::strategy::{MediaInfo, SharpnessBias, Target, VideoCodec};
 use crate::updates::{self, UpdatePrefs};
+use crate::Inbox;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use tauri::{AppHandle, Emitter, Manager, State};
 
@@ -40,8 +42,12 @@ pub struct AppState {
     pub cache_dir: PathBuf,
     pub config_dir: PathBuf,
     pub work_root: PathBuf,
-    /// What this process was launched with, consumed once by [`startup`].
-    pub pending: Mutex<crate::Launch>,
+    /// Jobs that came from the Explorer menu and report by notification.
+    pub background: Arc<Tracker>,
+    /// True when this process was started to compress something unseen.
+    pub started_in_background: bool,
+    /// Set once the frontend has a populated UI, shown or not.
+    pub ui_ready: AtomicBool,
     next_id: AtomicU64,
 }
 
@@ -97,13 +103,23 @@ impl AppState {
         // a startup that went slow should say where rather than be guessed at.
         crate::trace::mark("setup: ffmpeg resolved");
 
+        let background = Arc::new(Tracker::default());
+        let tracker = Arc::clone(&background);
         let emitter = app.clone();
         let queue = Queue::start(
             Arc::clone(&tools),
             Arc::new(move |event: JobEvent| {
+                let settled = tracker.observe(&event);
                 let _ = emitter.emit(EVENT_JOB, event);
+                if let Some(generation) = settled {
+                    background::settle_later(&emitter, generation);
+                }
             }),
         );
+
+        let launch = crate::parse_launch(&std::env::args().collect::<Vec<_>>());
+        let started_in_background = launch.is_background();
+        crate::merge_launch(&mut app.state::<Inbox>().0.lock().unwrap(), launch);
 
         Self {
             tools,
@@ -112,7 +128,9 @@ impl AppState {
             cache_dir,
             config_dir,
             work_root,
-            pending: Mutex::new(crate::parse_launch(&std::env::args().collect::<Vec<_>>())),
+            background,
+            started_in_background,
+            ui_ready: AtomicBool::new(false),
             next_id: AtomicU64::new(1),
         }
     }
@@ -154,14 +172,13 @@ impl FfmpegStatus {
 pub struct Startup {
     pub ffmpeg: FfmpegStatus,
     pub presets: PresetFile,
-    /// What this launch was handed on the command line — the Explorer context
-    /// menu on a cold start, and the size its submenu entry stands for.
-    /// Consumed here, so this is the only place that will ever report it.
-    pub launch: crate::Launch,
     /// Whether this build can offer the Explorer entry at all. A constant, so it
     /// rides along for free; the first-run screen needs it for its checkbox
     /// before anything else has been asked.
     pub shell_supported: bool,
+    /// Whether to offer the Explorer entry: it is off, and this profile has
+    /// never been asked.
+    pub offer_shell_menu: bool,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -477,12 +494,16 @@ pub async fn probe_file(app: AppHandle, path: String) -> Result<MediaInfo, Strin
 /// Adding files also sets a paused queue going again. Dropping a file in is an
 /// unambiguous "do this", and a queue that accepted it and then sat on it would
 /// look broken — the pause was about the work in front of it, not a mode.
+///
+/// `background` marks files sent from the Explorer menu, whose results are
+/// announced by notification. See [`crate::background`].
 #[tauri::command]
 pub fn add_files(
     state: State<'_, AppState>,
     app: AppHandle,
     paths: Vec<String>,
     settings: EncodeSettings,
+    background: bool,
 ) -> Vec<QueuedFile> {
     let mut queued = Vec::with_capacity(paths.len());
 
@@ -552,6 +573,17 @@ pub fn add_files(
                 output: summary.output.clone(),
             },
         );
+
+        if background {
+            state.background.register(
+                &id,
+                background::Job {
+                    input: input.clone(),
+                    input_bytes,
+                    limit_bytes: settings.target_bytes,
+                },
+            );
+        }
 
         state.queue.push(QueueItem {
             id: id.clone(),
@@ -761,9 +793,33 @@ pub fn startup(state: State<'_, AppState>) -> Startup {
     Startup {
         ffmpeg: FfmpegStatus::of(state.tools.lock().unwrap().as_ref()),
         presets: presets::load(&state.config_dir),
-        launch: std::mem::take(&mut *state.pending.lock().unwrap()),
         shell_supported: shell_integration::is_supported(),
+        offer_shell_menu: shell_integration::is_supported()
+            && !shell_offer_path(&state.config_dir).exists()
+            && !shell_integration::is_registered(),
     }
+}
+
+/// Collect the files waiting to be opened.
+///
+/// Pulled rather than pushed, so a launch that arrives before the frontend is
+/// listening waits its turn instead of being an event nobody heard.
+#[tauri::command]
+pub fn take_launches(state: State<'_, AppState>, inbox: State<'_, Inbox>) -> Vec<crate::Launch> {
+    let mut waiting = inbox.0.lock().unwrap();
+    if !waiting.is_empty() {
+        // While the inbox is still locked, so an unseen app on its way out
+        // cannot find both it and the queue empty and leave with the files.
+        state.background.touch();
+    }
+    std::mem::take(&mut *waiting)
+}
+
+/// Show the window after all — background work that cannot go ahead without
+/// one, because there is an error to read or a question to answer.
+#[tauri::command]
+pub fn show_window(app: AppHandle) {
+    crate::bring_to_front(&app);
 }
 
 /// The frontend has a UI worth looking at; show the window.
@@ -772,10 +828,36 @@ pub fn startup(state: State<'_, AppState>) -> Startup {
 /// WebView2 boots. Calling this is what ends that — see
 /// [`crate::reveal_main_window`], which also has the timeout that covers a
 /// frontend that never gets this far.
+///
+/// A launch from the Explorer menu that already knows its size stays hidden,
+/// unless there is no FFmpeg, in which case it cannot do the work unseen.
 #[tauri::command]
-pub fn ui_ready(app: AppHandle) {
+pub fn ui_ready(app: AppHandle, state: State<'_, AppState>) {
     crate::trace::mark("frontend: reported ready");
-    crate::reveal_main_window(&app);
+    state.ui_ready.store(true, Ordering::SeqCst);
+
+    let can_work = state.tools.lock().unwrap().is_some();
+    let unseen = state.started_in_background && !crate::window_is_wanted(&app);
+    if !(unseen && can_work) {
+        crate::reveal_main_window(&app);
+    }
+}
+
+/// Marks that the Explorer entry has been offered, whatever the answer was.
+fn shell_offer_path(config_dir: &std::path::Path) -> PathBuf {
+    config_dir.join("shell-menu-offered")
+}
+
+fn mark_shell_offered(config_dir: &std::path::Path) {
+    // Failing costs one repeated question, which is not worth an error.
+    let _ = std::fs::create_dir_all(config_dir);
+    let _ = std::fs::write(shell_offer_path(config_dir), b"");
+}
+
+/// Never offer the Explorer entry again. Settings still has the switch.
+#[tauri::command]
+pub fn dismiss_shell_offer(state: State<'_, AppState>) {
+    mark_shell_offered(&state.config_dir);
 }
 
 /// Add or remove the Explorer right-click entry.
@@ -795,6 +877,8 @@ pub fn set_shell_menu(state: State<'_, AppState>, enabled: bool) -> Result<Shell
     };
 
     result.map_err(|e| e.to_string())?;
+    // Someone who has used the switch does not need to be told it exists.
+    mark_shell_offered(&state.config_dir);
     Ok(shell_menu_snapshot())
 }
 

@@ -8,7 +8,7 @@
 ///
 /// An item with children is a submenu and carries no command; an item without
 /// them is clickable. `target_bytes` of `None` on a leaf means "open the app
-/// and let the user pick", which is what the last entry does.
+/// and wait for the user to pick", which is what the last entry does.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MenuItem {
     /// Registry key name. Explorer orders submenu entries alphabetically by

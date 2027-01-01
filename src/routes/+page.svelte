@@ -5,12 +5,14 @@
 	import { open } from '@tauri-apps/plugin-dialog';
 	import type { UnlistenFn } from '@tauri-apps/api/event';
 
+	import ChooseSize from '$lib/components/ChooseSize.svelte';
 	import ComparePreview from '$lib/components/ComparePreview.svelte';
 	import DropZone from '$lib/components/DropZone.svelte';
 	import FileRow from '$lib/components/FileRow.svelte';
 	import FirstRun from '$lib/components/FirstRun.svelte';
 	import ResultCard from '$lib/components/ResultCard.svelte';
 	import Settings from '$lib/components/Settings.svelte';
+	import ShellOffer from '$lib/components/ShellOffer.svelte';
 	import TargetPicker from '$lib/components/TargetPicker.svelte';
 	import UpdateBar from '$lib/components/UpdateBar.svelte';
 	import WhatsNew from '$lib/components/WhatsNew.svelte';
@@ -24,6 +26,7 @@
 		cancelJob,
 		changelog,
 		copyToClipboard,
+		dismissShellOffer,
 		dismissWhatsNew,
 		installFfmpeg,
 		onInstallProgress,
@@ -35,8 +38,10 @@
 		revealInFolder,
 		setAutoCheck,
 		setShellMenu,
+		showWindow,
 		startup,
 		systemFfmpeg,
+		takeLaunches,
 		useSystemFfmpeg,
 		uiReady,
 		updatePrefs,
@@ -110,6 +115,10 @@
 
 	let showSettings = $state(false);
 	let shellSupported = $state(false);
+	let offerShellMenu = $state(false);
+
+	/* Files sent by "Choose a size…", waiting for one. */
+	let choosing = $state<string[]>([]);
 
 	/* Where results go. "beside" writes next to the original, which is the
 	   default and needs no folder at all. */
@@ -198,56 +207,90 @@
 		return Array.isArray(chosen) ? chosen[0] : chosen;
 	}
 
-	async function enqueue(paths: string[]) {
+	/**
+	 * Queue files. `target` is a size picked from the Explorer menu, which
+	 * applies to those files alone and reports by notification: it must neither
+	 * move the picker nor take the screen off whatever is being looked at.
+	 *
+	 * Returns whether anything was queued.
+	 */
+	async function enqueue(paths: string[], target: number | null = null): Promise<boolean> {
 		const media = paths.filter(looksLikeMedia);
 		if (media.length === 0) {
 			if (paths.length > 0) flash('That file type is not supported');
-			return;
+			return false;
 		}
 
 		const dir = await resolveOutputDir();
-		if (dir === undefined) return;
+		if (dir === undefined) return false;
 
-		preview = null;
-		openJobId = null;
+		const background = target !== null;
+		const limit = target ?? limitBytes;
+		if (!background) {
+			preview = null;
+			openJobId = null;
+		}
 		// Work arriving beats anything being read. Closing the greeting here
 		// counts as having seen it — showing it again next launch, to someone
 		// who moved on to compressing a file, is nagging.
-		if (notes) closeNotes();
+		if (notes && !background) closeNotes();
 
 		try {
-			jobs.add(
-				await addFiles(media, {
+			const queued = await addFiles(
+				media,
+				{
 					...settings,
+					target_bytes: limit,
 					output_dir: dir,
 					disposition: replacing ? 'replace' : 'keep'
-				})
+				},
+				background
 			);
+			jobs.add(queued, limit);
 			// Adding work restarts a stopped queue, backend included. Mirroring
 			// it here rather than asking keeps the footer honest immediately.
 			paused = false;
+			if (queued.length === 0) flash('Those files are no longer there');
+			return queued.length > 0;
 		} catch (error) {
 			flash(String(error));
+			return false;
 		}
 	}
 
-	/**
-	 * Act on a launch: adopt the size the Explorer submenu asked for, then queue
-	 * its files. The size is applied first so the jobs are created against it
-	 * rather than against whatever the picker happened to be showing.
-	 */
+	/** Act on one launch from Explorer. */
 	async function open_(launch: Launch) {
-		if (launch.files.length === 0) return;
-
-		if (launch.target_bytes !== null) {
-			// Prefer the preset that names this size, so the picker reads
-			// "Discord Free" rather than a bare custom number.
-			const match = presets?.presets.find((preset) => preset.bytes === launch.target_bytes);
-			selectedId = match ? match.id : CUSTOM;
-			customBytes = launch.target_bytes;
+		if (launch.choose) {
+			choosing = [...choosing, ...launch.files];
+			showSettings = false;
+			return;
 		}
 
-		await enqueue(launch.files);
+		const queued = await enqueue(launch.files, launch.target_bytes);
+		// Nothing will ever report on a batch that never started, and there may
+		// be no window to read the reason in.
+		if (!queued && launch.target_bytes !== null) await showWindow();
+	}
+
+	/**
+	 * Collect and act on whatever launches have left waiting. Returns whether
+	 * there was anything.
+	 *
+	 * Without FFmpeg they stay where they are, and are collected once the
+	 * first-run screen has installed one.
+	 */
+	async function openWaiting(): Promise<boolean> {
+		if (!status?.installed) return false;
+
+		const launches = await takeLaunches();
+		for (const launch of launches) await open_(launch);
+		return launches.length > 0;
+	}
+
+	async function startChosen() {
+		const files = choosing;
+		choosing = [];
+		await enqueue(files);
 	}
 
 	/** Stop, keeping the queue. The file being encoded goes back in the queue. */
@@ -316,6 +359,10 @@
 	 * anything is worse than no entry at all.
 	 */
 	async function addShellMenuIfWanted(wanted: boolean) {
+		// Either answer counts as having been asked.
+		offerShellMenu = false;
+		void dismissShellOffer();
+		void openWaiting();
 		if (!wanted || !shellSupported) return;
 		try {
 			await setShellMenu(true);
@@ -323,6 +370,15 @@
 			// Never fail the install over this — it's undoable and retryable.
 			flash('Could not add the right-click entry. You can retry it in Settings.');
 		}
+	}
+
+	async function acceptShellOffer() {
+		await addShellMenuIfWanted(true);
+	}
+
+	function declineShellOffer() {
+		offerShellMenu = false;
+		void dismissShellOffer();
 	}
 
 	async function copy(path: string) {
@@ -455,16 +511,13 @@
 	 * settled DOM. A backend that failed to answer must still leave the user
 	 * with a window, and one that answered must not be shown mid-populate.
 	 */
-	async function boot() {
-		let launchedWith: Launch | null = null;
-
+	async function boot(listening: Promise<unknown>) {
 		try {
 			const initial = await startup();
 			status = initial.ffmpeg;
 			presets = initial.presets;
-			launchedWith = initial.launch;
-
 			shellSupported = initial.shell_supported;
+			offerShellMenu = initial.offer_shell_menu;
 
 			const fallback = presets.presets.find((preset) => preset.default) ?? presets.presets[0];
 			if (fallback) {
@@ -491,13 +544,17 @@
 		// Files handed to us on the command line — the Explorer context menu
 		// path for a cold start. Queued after the reveal so a folder prompt has
 		// a window to sit in front of.
-		if (launchedWith) await open_(launchedWith);
+		//
+		// Only once the listener is in place: a launch arriving before that is
+		// picked up here, and one arriving after it is heard.
+		await listening;
+		const launchedWithFiles = await openWaiting();
 
 		version = await getVersion();
 
 		// A launch that arrived with work to do is not the moment for release
 		// notes; the panel would cover the queue it was asked to run.
-		if (!launchedWith || launchedWith.files.length === 0) {
+		if (!launchedWithFiles) {
 			const news = await whatsNew();
 			if (news && news.releases.length > 0) {
 				notes = {
@@ -527,7 +584,8 @@
 		unlisteners.push(onJobEvent((event) => jobs.apply(event)));
 		unlisteners.push(onInstallProgress((event) => (installProgress = event)));
 		// A second launch forwards its files here rather than opening a window.
-		unlisteners.push(onOpenFiles((launch) => void open_(launch)));
+		const listening = onOpenFiles(() => void openWaiting());
+		unlisteners.push(listening);
 
 		// Tauri delivers OS drag-and-drop to the webview rather than as DOM
 		// events, so the browser's own dragover/drop never fire here.
@@ -542,7 +600,7 @@
 			})
 		);
 
-		void boot();
+		void boot(listening);
 
 		return () => {
 			clearTimeout(toastTimer);
@@ -570,6 +628,10 @@
 			<UpdateBar {updater} blocked={hasWork} onDismiss={() => updater.dismiss()} />
 		{/if}
 
+		{#if offerShellMenu && jobs.jobs.length === 0 && choosing.length === 0 && !showSettings && !notes}
+			<ShellOffer onAccept={() => void acceptShellOffer()} onDecline={declineShellOffer} />
+		{/if}
+
 		<header>
 			<span class="count">
 				{jobs.jobs.length === 0
@@ -577,13 +639,16 @@
 					: `${jobs.jobs.length} ${jobs.jobs.length === 1 ? 'file' : 'files'}`}
 			</span>
 			<div class="target">
-				<TargetPicker
-					{presets}
-					{selectedId}
-					{customBytes}
-					onSelect={(id) => (selectedId = id)}
-					onCustom={(bytes) => (customBytes = bytes)}
-				/>
+				<!-- The panel asking for a size has a picker of its own. -->
+				{#if choosing.length === 0}
+					<TargetPicker
+						{presets}
+						{selectedId}
+						{customBytes}
+						onSelect={(id) => (selectedId = id)}
+						onCustom={(bytes) => (customBytes = bytes)}
+					/>
+				{/if}
 			</div>
 			<button
 				class="icon"
@@ -623,6 +688,18 @@
 					onReleaseNotes={() => void showReleaseNotes()}
 					onClose={() => (showSettings = false)}
 				/>
+			{:else if choosing.length > 0}
+				<ChooseSize
+					files={choosing}
+					{presets}
+					{selectedId}
+					{customBytes}
+					{limitBytes}
+					onSelect={(id) => (selectedId = id)}
+					onCustom={(bytes) => (customBytes = bytes)}
+					onStart={() => void startChosen()}
+					onCancel={() => (choosing = [])}
+				/>
 			{:else if notes}
 				<WhatsNew
 					title={notes.title}
@@ -642,7 +719,7 @@
 			{:else if detailJob}
 				<ResultCard
 					job={detailJob}
-					{limitBytes}
+					limitBytes={detailJob.limitBytes}
 					busy={previewBusy}
 					onCopy={copy}
 					onReveal={(path) => void revealInFolder(path)}

@@ -19,6 +19,8 @@ export interface Job {
 	input: string;
 	output: string;
 	inputBytes: number;
+	/** The cap this file was queued against, whatever the picker says since. */
+	limitBytes: number;
 	state: JobState;
 	/** Short right-aligned status: "queued", "pass 1", "42%", "done". */
 	status: string;
@@ -185,7 +187,7 @@ export class JobList {
 		return only.state === 'done' ? only : undefined;
 	}
 
-	add(files: QueuedFile[]) {
+	add(files: QueuedFile[], limitBytes: number) {
 		for (const file of files) {
 			if (this.jobs.some((job) => job.id === file.id)) continue;
 			this.jobs.push({
@@ -194,6 +196,7 @@ export class JobList {
 				input: file.input,
 				output: file.output,
 				inputBytes: file.input_bytes,
+				limitBytes,
 				state: 'queued',
 				status: 'queued',
 				fraction: 0,

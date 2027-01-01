@@ -344,8 +344,8 @@
 			</button>
 		</div>
 		<p class="hint">
-			Adds “Compress for Discord” to videos and images. On Windows&nbsp;11 it sits under “Show
-			more options”.
+			Adds “Shrink” to videos and images. Picking a size compresses in the background and
+			notifies you when it's done. On Windows&nbsp;11 it's under “Show more options”.
 		</p>
 		{#if shellError}
 			<p class="warn">{shellError}</p>

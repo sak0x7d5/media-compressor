@@ -1,3 +1,4 @@
+pub mod background;
 pub mod changelog;
 pub mod clipboard;
 pub mod commands;
@@ -24,8 +25,19 @@ use tauri::{AppHandle, Emitter, Manager};
 /// window to close rather than a process with no window at all.
 const WINDOW_REVEAL_TIMEOUT: Duration = Duration::from_secs(3);
 
-/// Event fired when a second launch hands us files — the Explorer context menu
-/// path.
+/// The same backstop for a launch that is meant to stay out of sight.
+///
+/// Much longer, because here the two outcomes are reversed: showing the window
+/// is the failure, and a cold WebView2 on a busy machine can take more than
+/// three seconds without anything being wrong.
+const BACKGROUND_REVEAL_TIMEOUT: Duration = Duration::from_secs(20);
+
+/// Event fired when a second launch leaves files in the [`Inbox`]
+/// — the Explorer context menu path.
+///
+/// It carries nothing. The files wait in the inbox until the frontend collects
+/// them, because Explorer starts one process per selected file and the later
+/// ones arrive before the first has a frontend to hear an event.
 pub const EVENT_OPEN_FILES: &str = "open-files";
 
 /// A one-shot latch over showing the main window.
@@ -35,18 +47,37 @@ pub const EVENT_OPEN_FILES: &str = "open-files";
 /// showing it early means the user stares at an empty frame for as long as the
 /// webview takes to start. Two things race to reveal it: the frontend, once it
 /// has a populated UI, and a timeout. This makes sure only the first one wins.
+///
+/// A launch that carries a size from the Explorer menu never claims it at all:
+/// that work runs unseen, and an unclaimed latch is how the rest of the app
+/// knows there is no window to speak of.
 #[derive(Default)]
-pub struct WindowReveal(AtomicBool);
+pub struct WindowReveal {
+    claimed: AtomicBool,
+    /// Someone asked for the window before there was one to show, so an app
+    /// that started unseen must not stay that way.
+    wanted: AtomicBool,
+}
 
 impl WindowReveal {
     /// True for exactly one caller, ever.
     fn claim(&self) -> bool {
-        !self.0.swap(true, Ordering::SeqCst)
+        !self.claimed.swap(true, Ordering::SeqCst)
     }
 
     /// Give up the claim without using it — the window is already up.
     fn spend(&self) {
-        self.0.store(true, Ordering::SeqCst);
+        self.claimed.store(true, Ordering::SeqCst);
+    }
+
+    /// The window has gone out of sight again, and may be revealed anew.
+    fn reset(&self) {
+        self.claimed.store(false, Ordering::SeqCst);
+        self.wanted.store(false, Ordering::SeqCst);
+    }
+
+    fn is_spent(&self) -> bool {
+        self.claimed.load(Ordering::SeqCst)
     }
 }
 
@@ -68,6 +99,30 @@ pub fn reveal_main_window(app: &AppHandle) {
     trace::mark("window shown");
 }
 
+/// Bring the window up and to the front, whether or not it was ever shown.
+pub fn bring_to_front(app: &AppHandle) {
+    let Some(window) = app.get_webview_window("main") else {
+        if let Some(latch) = app.try_state::<WindowReveal>() {
+            latch.wanted.store(true, Ordering::SeqCst);
+        }
+        return;
+    };
+    mark_revealed(app);
+    let _ = window.unminimize();
+    let _ = window.show();
+    let _ = window.set_focus();
+}
+
+/// Whether the window was asked for before it existed.
+pub fn window_is_wanted(app: &AppHandle) -> bool {
+    app.try_state::<WindowReveal>().is_some_and(|latch| latch.wanted.load(Ordering::SeqCst))
+}
+
+/// Whether the app is running with no window on screen.
+pub fn window_is_hidden(app: &AppHandle) -> bool {
+    app.try_state::<WindowReveal>().is_some_and(|latch| !latch.is_spent())
+}
+
 /// Record that the window is already up, so nothing reveals it a second time.
 fn mark_revealed(app: &AppHandle) {
     if let Some(latch) = app.try_state::<WindowReveal>() {
@@ -79,14 +134,23 @@ fn mark_revealed(app: &AppHandle) {
 ///
 /// The submenu entries pass `--target <bytes>` alongside the paths, so a launch
 /// carries both the files and, when the user picked a size from the menu rather
-/// than opening the app cold, the size they picked.
+/// than opening the app cold, the size they picked. "Choose a size…" passes
+/// `--choose` instead, which means the files must wait for an answer.
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize)]
 pub struct Launch {
     pub files: Vec<String>,
     pub target_bytes: Option<u64>,
+    pub choose: bool,
 }
 
 impl Launch {
+    /// Whether this can run without a window. Only a size picked from the menu
+    /// qualifies: everything else either asks a question or is someone opening
+    /// the app to look at it.
+    pub fn is_background(&self) -> bool {
+        !self.files.is_empty() && self.target_bytes.is_some() && !self.choose
+    }
+
     pub fn is_empty(&self) -> bool {
         self.files.is_empty()
     }
@@ -125,6 +189,10 @@ pub fn parse_launch<S: AsRef<str>>(argv: &[S]) -> Launch {
             continue;
         }
 
+        if argument == "--choose" {
+            launch.choose = true;
+            continue;
+        }
         if argument.starts_with('-') {
             continue;
         }
@@ -136,26 +204,56 @@ pub fn parse_launch<S: AsRef<str>>(argv: &[S]) -> Launch {
     launch
 }
 
+/// Files handed over by this launch and any that came after it, held until the
+/// frontend collects them.
+///
+/// Handed to the builder rather than kept in [`commands::AppState`]: the second
+/// of several selected files can arrive while this process is still creating
+/// its window, before there is any `AppState` to put it in.
+#[derive(Default)]
+pub struct Inbox(pub std::sync::Mutex<Vec<Launch>>);
+
+/// Put a launch with the others that are waiting to be collected.
+///
+/// Launches asking for the same thing become one, so twelve selected files are
+/// one batch rather than twelve — one folder prompt, one size to choose.
+pub fn merge_launch(waiting: &mut Vec<Launch>, launch: Launch) {
+    if launch.is_empty() {
+        return;
+    }
+    let same = waiting
+        .iter_mut()
+        .find(|held| held.target_bytes == launch.target_bytes && held.choose == launch.choose);
+    match same {
+        Some(held) => held.files.extend(launch.files),
+        None => waiting.push(launch),
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        // Both are needed by the single-instance callback, which can run
+        // before `setup` does.
+        .manage(Inbox::default())
+        .manage(WindowReveal::default())
         // Single-instance must be registered first: a second launch has to be
         // intercepted before it builds a window of its own. Without it, every
         // right-click "Shrink" opens another copy of the app.
         .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
             let launch = parse_launch(&argv);
+            let background = launch.is_background();
+
             if !launch.is_empty() {
-                let _ = app.emit(EVENT_OPEN_FILES, launch);
+                merge_launch(&mut app.state::<Inbox>().0.lock().unwrap(), launch);
+                let _ = app.emit(EVENT_OPEN_FILES, ());
             }
 
-            // A second launch is a request to look at the app, so it brings
-            // the window forward whether or not the first launch has revealed
-            // it yet.
-            mark_revealed(app);
-            if let Some(window) = app.get_webview_window("main") {
-                let _ = window.unminimize();
-                let _ = window.show();
-                let _ = window.set_focus();
+            // Anything but a size picked from the menu is a request to look at
+            // the app, so it brings the window forward whether or not the
+            // first launch has revealed it yet.
+            if !background {
+                bring_to_front(app);
             }
         }))
         .plugin(tauri_plugin_opener::init())
@@ -167,6 +265,26 @@ pub fn run() {
         // Relaunching after an update. On Windows the NSIS installer usually
         // closes the app itself, but the other platforms need this.
         .plugin(tauri_plugin_process::init())
+        // How background jobs report. Only ever used from Rust, so the webview
+        // is granted no permission for it.
+        .plugin(tauri_plugin_notification::init())
+        // Closing the window normally ends the app. Files sent from Explorer
+        // were promised a notification, though, so while any are outstanding
+        // closing only hides it; `background` ends the app when they are done.
+        // A stopped queue is the exception, since it would never finish.
+        .on_window_event(|window, event| {
+            let tauri::WindowEvent::CloseRequested { api, .. } = event else { return };
+            let app = window.app_handle();
+            let Some(state) = app.try_state::<commands::AppState>() else { return };
+
+            if state.background.is_busy() && !state.queue.status().paused {
+                api.prevent_close();
+                let _ = window.hide();
+                if let Some(latch) = app.try_state::<WindowReveal>() {
+                    latch.reset();
+                }
+            }
+        })
         .setup(|app| {
             trace::mark("setup: entered (window and webview created)");
 
@@ -175,17 +293,28 @@ pub fn run() {
             let state = commands::AppState::new(app.handle());
             trace::mark("setup: app state built");
             let config_dir = state.config_dir.clone();
+            let timeout = if state.started_in_background {
+                BACKGROUND_REVEAL_TIMEOUT
+            } else {
+                WINDOW_REVEAL_TIMEOUT
+            };
             app.manage(state);
-            app.manage(WindowReveal::default());
 
             // The frontend calls `ui_ready` as soon as it has something worth
             // looking at. This is only the backstop for when it never does.
             let handle = app.handle().clone();
             std::thread::spawn(move || {
-                std::thread::sleep(WINDOW_REVEAL_TIMEOUT);
-                reveal_main_window(&handle);
+                std::thread::sleep(timeout);
+                // A background launch whose frontend came up fine is hidden on
+                // purpose. One whose frontend never did must not sit there
+                // unseen with files it will never compress.
+                let ready = handle
+                    .try_state::<commands::AppState>()
+                    .is_some_and(|state| state.ui_ready.load(Ordering::SeqCst));
+                if !ready {
+                    reveal_main_window(&handle);
+                }
             });
-
 
             // Refresh the preset list in the background. This is a no-op unless
             // the user has configured a source URL, and a failure is never
@@ -206,6 +335,9 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             commands::startup,
             commands::ui_ready,
+            commands::take_launches,
+            commands::show_window,
+            commands::dismiss_shell_offer,
             commands::list_presets,
             commands::save_presets,
             commands::ffmpeg_status,
@@ -330,6 +462,47 @@ mod tests {
         }
 
         let _ = std::fs::remove_file(&file);
+    }
+
+    #[test]
+    fn only_a_size_from_the_menu_runs_without_a_window() {
+        let file = scratch_file("background");
+        let path = file.to_string_lossy().to_string();
+        let launch = |flags: &[&str]| {
+            let mut argv = vec!["app"];
+            argv.extend(flags);
+            argv.push(&path);
+            parse_launch(&argv)
+        };
+
+        assert!(launch(&["--target", "20000000"]).is_background());
+        assert!(!launch(&["--choose"]).is_background(), "it has a question to ask");
+        assert!(!launch(&[]).is_background(), "opening a file is not picking a size");
+        // The size was unreadable, so there is nothing to run unattended with.
+        assert!(!launch(&["--target", "0"]).is_background());
+        assert!(!parse_launch(&["app", "--target", "20000000"]).is_background());
+
+        let _ = std::fs::remove_file(&file);
+    }
+
+    /// Explorer starts one process per selected file.
+    #[test]
+    fn files_sent_one_at_a_time_are_collected_into_one_batch() {
+        let one = |file: &str, target_bytes, choose| Launch {
+            files: vec![file.to_string()],
+            target_bytes,
+            choose,
+        };
+
+        let mut waiting = Vec::new();
+        merge_launch(&mut waiting, one("a", Some(1), false));
+        merge_launch(&mut waiting, one("b", Some(1), false));
+        merge_launch(&mut waiting, one("c", None, true));
+        merge_launch(&mut waiting, one("d", Some(2), false));
+        merge_launch(&mut waiting, Launch::default());
+
+        let files: Vec<_> = waiting.iter().map(|launch| launch.files.join("")).collect();
+        assert_eq!(files, ["ab", "c", "d"], "same request together, different ones apart");
     }
 
     /// `--target` at the very end has nothing to consume, and must not swallow
