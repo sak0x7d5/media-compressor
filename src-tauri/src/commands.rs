@@ -45,6 +45,31 @@ pub struct AppState {
     next_id: AtomicU64,
 }
 
+/// Identifiers this app has shipped under before, newest first.
+///
+/// Windows keeps each app's settings in a folder named after its identifier,
+/// so changing that orphans everything the user had set up.
+const PREVIOUS_IDENTIFIERS: &[&str] = &["com.sarim.mediacompressor"];
+
+/// Bring settings over from a version that kept them under another name.
+///
+/// Copies, never moves, and never over a file that is already there: what the
+/// user has set since is newer than anything in the old folder.
+fn adopt_previous_config(config_dir: &std::path::Path) {
+    let Some(parent) = config_dir.parent() else { return };
+
+    for identifier in PREVIOUS_IDENTIFIERS {
+        for name in ["presets.json", "updates.json"] {
+            let from = parent.join(identifier).join(name);
+            let to = config_dir.join(name);
+            if from.is_file() && !to.exists() {
+                let _ = std::fs::create_dir_all(config_dir);
+                let _ = std::fs::copy(from, to);
+            }
+        }
+    }
+}
+
 impl AppState {
     pub fn new(app: &AppHandle) -> Self {
         let paths = app.path();
@@ -53,6 +78,7 @@ impl AppState {
             .unwrap_or_else(|_| std::env::temp_dir())
             .join("ffmpeg");
         let config_dir = paths.app_config_dir().unwrap_or_else(|_| std::env::temp_dir());
+        adopt_previous_config(&config_dir);
         let work_root = paths
             .app_local_data_dir()
             .unwrap_or_else(|_| std::env::temp_dir())
@@ -793,6 +819,30 @@ pub(crate) fn resync_shell_menu(config_dir: &std::path::Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn settings_follow_the_app_across_a_change_of_identifier() {
+        let root = std::env::temp_dir()
+            .join("media-compressor-tests")
+            .join(format!("adopt-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let old = root.join(PREVIOUS_IDENTIFIERS[0]);
+        let new = root.join("current");
+        std::fs::create_dir_all(&old).unwrap();
+        std::fs::create_dir_all(&new).unwrap();
+        std::fs::write(old.join("presets.json"), "old presets").unwrap();
+        std::fs::write(old.join("updates.json"), "old updates").unwrap();
+        std::fs::write(new.join("updates.json"), "newer updates").unwrap();
+
+        adopt_previous_config(&new);
+
+        let read = |path: PathBuf| std::fs::read_to_string(path).unwrap();
+        assert_eq!(read(new.join("presets.json")), "old presets");
+        assert_eq!(read(new.join("updates.json")), "newer updates", "never overwritten");
+        assert!(old.join("presets.json").exists(), "copied, not moved");
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
 
     fn settings(safety_margin: f64) -> EncodeSettings {
         EncodeSettings {
