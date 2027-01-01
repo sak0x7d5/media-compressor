@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# Gets a fresh macOS or Linux machine ready to develop Media Compressor, then
+# Gets a fresh macOS or Linux machine ready to develop Shrinkify, then
 # runs it. The Windows equivalent is scripts/setup.ps1.
 #
 #     ./scripts/setup.sh              install what is missing, then run the app
@@ -60,7 +60,7 @@ as_root() {
 project_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 
 if [ ! -f "$project_root/package.json" ]; then
-    die "This is not the Media Compressor checkout:
+    die "This is not the Shrinkify checkout:
 
     $project_root
 
@@ -79,7 +79,7 @@ case "$(uname -s)" in
     *)      die "$(uname -s) is not a platform this script knows. Install Node ${MINIMUM_NODE_MAJOR}+, pnpm ${MINIMUM_PNPM_VERSION}+ and rustup by hand, then run: pnpm install && pnpm tauri dev" ;;
 esac
 
-printf '\033[1mMedia Compressor — development setup\033[0m\n'
+printf '\033[1mShrinkify — development setup\033[0m\n'
 have "Project:  $project_root"
 have "Platform: $platform"
 

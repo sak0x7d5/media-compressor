@@ -55,7 +55,7 @@ pub struct AppState {
 ///
 /// Windows keeps each app's settings in a folder named after its identifier,
 /// so changing that orphans everything the user had set up.
-const PREVIOUS_IDENTIFIERS: &[&str] = &["com.sarim.mediacompressor"];
+const PREVIOUS_IDENTIFIERS: &[&str] = &["io.github.sak0x7d5.mediacompressor", "com.sarim.mediacompressor"];
 
 /// Bring settings over from a version that kept them under another name.
 ///

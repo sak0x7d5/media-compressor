@@ -2,7 +2,7 @@
 
 Compress. Upload. Fail. Lower the bitrate. Repeat.
 
-**Or — drop it here once.** Media Compressor takes a video or an image and a
+**Or — drop it here once.** Shrinkify takes a video or an image and a
 target size, and hands back the best-looking file that fits under it. First try.
 
 Built because Discord caps attachments and keeps moving the cap: 25 MB → 8 → 25

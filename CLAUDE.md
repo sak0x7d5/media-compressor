@@ -4,7 +4,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## The app in one paragraph
 
-A Tauri 2 desktop app (Windows-first): SvelteKit 5 static SPA in `src/`, Rust
+Shrinkify (called Media Compressor up to 0.1.0) is a Tauri 2 desktop app
+(Windows-first): SvelteKit 5 static SPA in `src/`, Rust
 backend in `src-tauri/` that drives FFmpeg as a **child process**. Give it a
 file and a size cap; it produces the best-looking file under that cap on the
 first try. Everything interesting is the decision-making, not the encoding.
@@ -116,6 +117,16 @@ builds a window. `ffmpeg::hide_console` sets `CREATE_NO_WINDOW` on every child
 so a queue of files doesn't strobe. `shell_integration.rs` writes the
 right-click verb under `HKCU\Software\Classes` per extension (never `*`);
 `register`/`unregister` are exact inverses.
+
+### The old name
+
+The repository, the crate, the `MEDIA_COMPRESSOR_*` variables and the Explorer
+registry keys still say Media Compressor on purpose: none of them is shown to a
+user, and the registry keys have to match what older versions wrote or those
+entries are orphaned. Changing `productName` or the identifier makes Windows
+see a different app, so any future rename needs the same two things this one
+had: `NSIS_HOOK_PREINSTALL` in `nsis/hooks.nsh` removes the old copy, and
+`PREVIOUS_IDENTIFIERS` in `commands.rs` finds the old settings.
 
 ## Constraints that are decisions, not accidents
 

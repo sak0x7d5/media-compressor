@@ -1,7 +1,7 @@
 #Requires -Version 5.1
 <#
 .SYNOPSIS
-    Gets a fresh Windows machine ready to develop Media Compressor, then runs it.
+    Gets a fresh Windows machine ready to develop Shrinkify, then runs it.
 
 .DESCRIPTION
     Installs only what is missing — Node, pnpm, Rust, the MSVC C++ build tools
@@ -147,7 +147,7 @@ $projectRoot = if ($PSScriptRoot) { Split-Path -Parent $PSScriptRoot } else { (G
 # package.json, cargo blames a missing manifest. Say it once, plainly.
 if (-not (Test-Path (Join-Path $projectRoot 'package.json'))) {
     throw @"
-This is not the Media Compressor checkout:
+This is not the Shrinkify checkout:
 
     $projectRoot
 
@@ -167,7 +167,7 @@ your user folder:
 
 Set-Location $projectRoot
 
-Write-Host 'Media Compressor — development setup' -ForegroundColor White
+Write-Host 'Shrinkify — development setup' -ForegroundColor White
 Write-Have "Project: $projectRoot"
 
 if (-not (Test-Have 'winget')) {

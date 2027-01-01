@@ -56,6 +56,9 @@ app ignores that entry until the heading becomes a version, which is what
 - `.tif` images are accepted alongside `.tiff`.
 
 ### Changed
+- **The app is now called Shrinkify.** Installing it replaces Media Compressor
+  rather than sitting beside it, and your presets and right-click menu come
+  along.
 - Faster corrective re-encodes: a second attempt reuses the analysis pass the
   first one already did instead of repeating it.
 - The window appears with the interface already drawn, rather than as an empty
