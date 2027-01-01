@@ -71,6 +71,7 @@ app ignores that entry until the heading becomes a version, which is what
 - A damaged image is reported as one that could not be read, by name, instead
   of as a failure to encode it.
 - Your presets carry over from version 0.1.0.
+- Running a newer installer yourself no longer turns the right-click menu off.
 - Selecting several files in Explorer no longer loses some of them while the
   app is starting.
 - Cancelling a job never leaves a half-written file behind.

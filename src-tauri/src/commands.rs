@@ -854,6 +854,21 @@ fn mark_shell_offered(config_dir: &std::path::Path) {
     let _ = std::fs::write(shell_offer_path(config_dir), b"");
 }
 
+fn shell_menu_path(config_dir: &std::path::Path) -> PathBuf {
+    config_dir.join("shell-menu-on")
+}
+
+/// Note whether the user wants the Explorer menu, apart from the registry keys
+/// an uninstall removes. Best effort, like the offer above.
+fn remember_shell_menu(config_dir: &std::path::Path, on: bool) {
+    if on {
+        let _ = std::fs::create_dir_all(config_dir);
+        let _ = std::fs::write(shell_menu_path(config_dir), b"");
+    } else {
+        let _ = std::fs::remove_file(shell_menu_path(config_dir));
+    }
+}
+
 /// Never offer the Explorer entry again. Settings still has the switch.
 #[tauri::command]
 pub fn dismiss_shell_offer(state: State<'_, AppState>) {
@@ -877,6 +892,7 @@ pub fn set_shell_menu(state: State<'_, AppState>, enabled: bool) -> Result<Shell
     };
 
     result.map_err(|e| e.to_string())?;
+    remember_shell_menu(&state.config_dir, enabled);
     // Someone who has used the switch does not need to be told it exists.
     mark_shell_offered(&state.config_dir);
     Ok(shell_menu_snapshot())
@@ -884,16 +900,24 @@ pub fn set_shell_menu(state: State<'_, AppState>, enabled: bool) -> Result<Shell
 
 /// Rewrite the submenu to match the current presets and executable.
 ///
-/// Silent by design, and a no-op unless the menu is currently registered: a
-/// preset edit should not start writing to the registry for someone who never
-/// asked for the Explorer entry, and a failure here must not fail the edit.
+/// Silent by design, and a no-op unless the menu was turned on: a preset edit
+/// should not start writing to the registry for someone who never asked for the
+/// Explorer entry, and a failure here must not fail the edit.
+///
+/// "Turned on" is the registry or our own note of it. Running a newer installer
+/// by hand uninstalls the old version first by default, and uninstalling takes
+/// the menu with it; going by the registry alone, the upgrade would silently
+/// switch off something the user had switched on.
 ///
 /// Also run once at startup. The command line embeds this executable's absolute
 /// path, and the menu's shape changes between versions, so an install that
 /// moved or upgraded would otherwise keep the old layout — or point at a path
 /// that no longer exists — until someone thought to toggle Settings off and on.
 pub(crate) fn resync_shell_menu(config_dir: &std::path::Path) {
-    if !shell_integration::is_registered() {
+    if shell_integration::is_registered() {
+        // Also how a menu enabled before this note existed gets one.
+        remember_shell_menu(config_dir, true);
+    } else if !shell_menu_path(config_dir).exists() {
         return;
     }
     let presets = presets::load(config_dir);
@@ -926,6 +950,22 @@ mod tests {
         assert!(old.join("presets.json").exists(), "copied, not moved");
 
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn the_explorer_menu_is_remembered_until_it_is_turned_off() {
+        let dir = std::env::temp_dir()
+            .join("media-compressor-tests")
+            .join(format!("menu-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+
+        remember_shell_menu(&dir, true);
+        assert!(shell_menu_path(&dir).exists());
+        remember_shell_menu(&dir, false);
+        assert!(!shell_menu_path(&dir).exists());
+        remember_shell_menu(&dir, false);
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     fn settings(safety_margin: f64) -> EncodeSettings {
