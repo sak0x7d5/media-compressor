@@ -132,6 +132,12 @@ pub enum ImageError {
     #[error("ffmpeg could not encode the image: {0}")]
     Failed(String),
 
+    #[error(
+        "{file} could not be read — the file may be damaged, or a variant this build of \
+         FFmpeg cannot decode: {detail}"
+    )]
+    Unreadable { file: String, detail: String },
+
     #[error("cancelled")]
     Cancelled,
 
@@ -257,7 +263,31 @@ fn encode_args(
     args
 }
 
-fn run(tools: &FfmpegTools, args: Vec<OsString>, cancel: &CancelToken) -> Result<(), ImageError> {
+/// Tell a source FFmpeg cannot decode apart from an encode that went wrong.
+///
+/// Both surface as the same thing — a command that exited non-zero — and
+/// reporting a damaged JPEG as "could not encode the image" points the user at
+/// the encoder when the problem is the file they chose. Which is exactly what
+/// happened the first time one turned up.
+fn is_decode_failure(errors: &[String]) -> bool {
+    const MARKERS: &[&str] = &[
+        "Error submitting packet to decoder",
+        "Invalid data found when processing input",
+        "No JPEG data found",
+        "could not find codec parameters",
+        "Decode error rate",
+        "Failed to open codec",
+    ];
+
+    errors.iter().any(|line| MARKERS.iter().any(|marker| line.contains(marker)))
+}
+
+fn run(
+    tools: &FfmpegTools,
+    input: &Path,
+    args: Vec<OsString>,
+    cancel: &CancelToken,
+) -> Result<(), ImageError> {
     let mut child = FfmpegCommand::new_with_path(&tools.ffmpeg)
         .create_no_window()
         .args(args)
@@ -285,10 +315,18 @@ fn run(tools: &FfmpegTools, args: Vec<OsString>, cancel: &CancelToken) -> Result
 
     let status = child.wait().map_err(ImageError::Spawn)?;
     if status.success() {
-        Ok(())
-    } else {
-        Err(ImageError::Failed(errors.join("; ")))
+        return Ok(());
     }
+
+    let detail = errors.join("; ");
+    Err(if is_decode_failure(&errors) {
+        ImageError::Unreadable {
+            file: input.file_name().unwrap_or(input.as_os_str()).to_string_lossy().to_string(),
+            detail,
+        }
+    } else {
+        ImageError::Failed(detail)
+    })
 }
 
 fn dimensions(tools: &FfmpegTools, path: &Path) -> (u32, u32) {
@@ -322,7 +360,7 @@ pub fn compress_image(
         // Lossless formats have no quality axis; one encode tells us whether
         // this size fits, and if it does not, only shrinking will help.
         if request.format.is_lossless() {
-            run(tools, encode_args(request, 100, factor, &request.output), cancel)?;
+            run(tools, &request.input, encode_args(request, 100, factor, &request.output), cancel)?;
             encodes += 1;
             let size = file_size(&request.output)?;
 
@@ -355,7 +393,7 @@ pub fn compress_image(
             }
 
             let quality = search.probe();
-            run(tools, encode_args(request, quality, factor, &request.output), cancel)?;
+            run(tools, &request.input, encode_args(request, quality, factor, &request.output), cancel)?;
             encodes += 1;
 
             let size = file_size(&request.output)?;
@@ -376,7 +414,7 @@ pub fn compress_image(
         if let (Some(quality), Some(size)) = (search.best, best_size) {
             // The last encode in the loop is not necessarily the best one, so
             // write the winner back out before reporting it.
-            run(tools, encode_args(request, quality, factor, &request.output), cancel)?;
+            run(tools, &request.input, encode_args(request, quality, factor, &request.output), cancel)?;
             encodes += 1;
             let size = file_size(&request.output).unwrap_or(size);
             let (width, height) = dimensions(tools, &request.output);
@@ -432,6 +470,40 @@ pub fn is_image(path: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_source_ffmpeg_cannot_decode_is_not_reported_as_an_encoder_problem() {
+        // The real lines FFmpeg emitted for a damaged 50 MB JPEG. Calling this
+        // "could not encode the image" sent a bug report at the encoder when
+        // the file was the problem.
+        let decode = vec![
+            "[vist#0:0/mjpeg @ 0x1] Error submitting packet to decoder: Invalid data found              when processing input"
+                .to_string(),
+            "[out#0/webp @ 0x2] Nothing was written into output file".to_string(),
+        ];
+        assert!(is_decode_failure(&decode));
+
+        // A genuine encoder complaint must still read as one.
+        let encode = vec![
+            "[libwebp @ 0x1] Picture size 20000x20000 is invalid".to_string(),
+            "Conversion failed!".to_string(),
+        ];
+        assert!(!is_decode_failure(&encode));
+
+        assert!(!is_decode_failure(&[]), "no diagnostics is not evidence of a bad source");
+    }
+
+    #[test]
+    fn an_unreadable_source_names_the_file_in_its_message() {
+        let error = ImageError::Unreadable {
+            file: "50mb.jpg".to_string(),
+            detail: "Invalid data found when processing input".to_string(),
+        };
+        let message = error.to_string();
+
+        assert!(message.contains("50mb.jpg"), "the user needs to know which file: {message}");
+        assert!(!message.contains("could not encode"), "must not blame the encoder: {message}");
+    }
 
     #[test]
     fn webp_quality_runs_the_same_direction_as_ours() {
