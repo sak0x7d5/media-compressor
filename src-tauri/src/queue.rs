@@ -60,6 +60,11 @@ pub enum Original {
     /// Replacement was asked for, but the result came out no smaller than the
     /// source, so the result was discarded and the original left alone.
     KeptNotSmaller,
+    /// Replacement was asked for, but the result never got under the target.
+    /// It is smaller, and it still will not upload — so the source stays,
+    /// because it is the copy that can be encoded again at a looser target.
+    /// The result was discarded.
+    KeptOverLimit,
 }
 
 #[derive(Debug, Clone)]
@@ -474,6 +479,19 @@ fn settle_with(
             output: item.input.to_string_lossy().to_string(),
             outcome,
             original: Original::KeptNotSmaller,
+        };
+    }
+
+    // Missing the target looks like success — the file did get smaller — but
+    // it is the worse trade of the two: a lossy file that still cannot be sent
+    // anywhere, in exchange for the only copy worth encoding again.
+    if !outcome.within_limit() {
+        let _ = std::fs::remove_file(&item.output);
+        return JobEvent::Finished {
+            id: item.id.clone(),
+            output: item.input.to_string_lossy().to_string(),
+            outcome,
+            original: Original::KeptOverLimit,
         };
     }
 
@@ -1317,6 +1335,40 @@ mod tests {
             other => panic!("expected a finished job, got {other:?}"),
         }
         assert_eq!(std::fs::read(&input).unwrap(), b"the original", "the source must survive");
+        assert!(!staged.exists(), "the discarded result must not linger");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Smaller is not the bar — fitting is. Taking the source's place with a
+    /// file that still will not upload leaves nothing to re-encode from.
+    #[test]
+    fn a_result_that_missed_the_target_leaves_the_source_alone() {
+        let dir = scratch("settle-over-limit");
+        let input = dir.join("clip.mp4");
+        std::fs::write(&input, vec![0u8; 4096]).unwrap();
+
+        let staged = staging_path_for(&input, "mp4", "job-1");
+        // Genuinely smaller, so only the limit stands between it and the swap.
+        std::fs::write(&staged, vec![0u8; 512]).unwrap();
+
+        let MediaOutcome::Image(mut missed) = image_result(512) else { unreachable!() };
+        missed.within_limit = false;
+
+        let event = settle_with(
+            &replacing_item(&input, &staged, &input),
+            MediaOutcome::Image(missed),
+            |_| panic!("nothing should be given up when the result missed the target"),
+        );
+
+        match event {
+            JobEvent::Finished { output, original, .. } => {
+                assert_eq!(original, Original::KeptOverLimit);
+                assert_eq!(PathBuf::from(output), input, "the UI must act on the surviving file");
+            }
+            other => panic!("expected a finished job, got {other:?}"),
+        }
+        assert_eq!(std::fs::metadata(&input).unwrap().len(), 4096, "the source must be untouched");
         assert!(!staged.exists(), "the discarded result must not linger");
 
         let _ = std::fs::remove_dir_all(&dir);

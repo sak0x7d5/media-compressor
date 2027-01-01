@@ -178,6 +178,9 @@ on. What it does not do:
 - It never trades a file for a worse one. A result that comes out no smaller
   than its source is discarded and the original left alone — that outcome would
   be larger *and* re-encoded.
+- It never trades a file for one that still doesn't fit. A result that missed
+  the limit is discarded too, because taking the original's place would leave
+  nothing to encode again from at a looser target.
 - It never deletes outright. Replaced originals go to the recycle bin, because
   the file standing in for them is lossy and may be the only copy there was. A
   bin that refuses the file stops the swap rather than falling back to erasing
